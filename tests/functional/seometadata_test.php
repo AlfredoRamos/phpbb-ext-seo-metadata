@@ -274,6 +274,26 @@ class seometadata_test extends \phpbb_functional_test_case
 		$this->assertSame('http://localhost/memberlist.php?mode=viewprofile&u=2', $elements['comment'][0]['author']['url']);
 	}
 
+	public function test_json_ld_url_with_query_string()
+	{
+		$crawler = self::request('GET', 'viewtopic.php?t=1&start=0&sid=' . $this->sid);
+
+		$elements = json_decode($crawler->filter('script[type="application/ld+json"]')->text(), true);
+
+		$this->assertSame(
+			'http://localhost/viewtopic.php?t=1&start=0',
+			$elements['url']
+		);
+		$this->assertSame(
+			'http://localhost/viewtopic.php?t=1&start=0',
+			$elements['mainEntityOfPage']
+		);
+		$this->assertSame(
+			'http://localhost/viewtopic.php?t=1&start=0',
+			$crawler->filter('meta[property="og:url"]')->attr('content')
+		);
+	}
+
 	public function test_extracted_image_first_found_local()
 	{
 		$this->login();
