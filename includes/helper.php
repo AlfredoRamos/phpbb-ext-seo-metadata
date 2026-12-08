@@ -419,6 +419,15 @@ class helper
 			unset($data['json_ld']['publisher']['logo']);
 		}
 
+		// JSON-LD is not HTML, URLs must not contain HTML entities
+		foreach (['url', 'mainEntityOfPage', 'image'] as $key)
+		{
+			if (!empty($data['json_ld'][$key]))
+			{
+				$data['json_ld'][$key] = str_replace('&amp;', '&', $data['json_ld'][$key]);
+			}
+		}
+
 		// JSON-LD comment
 		foreach ($data['json_ld']['comment'] as $key => $value)
 		{
