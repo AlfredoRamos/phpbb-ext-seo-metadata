@@ -836,10 +836,10 @@ class helper
 
 		$cached = [
 			'topic' => [
-				'name' => sprintf('seo_metadata_image_post_%d', $post_id)
+				'name' => sprintf('_seo_metadata_image_post_%d', $post_id)
 			],
 			'forum' => [
-				'name' => sprintf('seo_metadata_image_forum_%d', $forum_id)
+				'name' => sprintf('_seo_metadata_image_forum_%d', $forum_id)
 			]
 		];
 
@@ -1061,7 +1061,7 @@ class helper
 			return $default;
 		}
 
-		$cache_name = sprintf('seo_metadata_image_forum_%d', $forum_id);
+		$cache_name = sprintf('_seo_metadata_image_forum_%d', $forum_id);
 		$cached_image = $this->cache->get($cache_name);
 
 		// Check cached image first
