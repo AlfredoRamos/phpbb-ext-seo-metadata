@@ -169,7 +169,7 @@ class seometadata_test extends \phpbb_functional_test_case
 
 	public function test_json_ld()
 	{
-		$crawler = self::request('GET', 'viewtopic.php?t=1&sid=' . $this->sid);
+		$crawler = self::request('GET', 'viewtopic.php?t=1&start=0&sid=' . $this->sid);
 
 		$script = $crawler->filter('script[type="application/ld+json"]');
 		$elements = json_decode($script->text(), true);
@@ -186,16 +186,17 @@ class seometadata_test extends \phpbb_functional_test_case
 			$elements['@type']
 		);
 		$this->assertSame(
-			'http://localhost/viewtopic.php?t=1',
+			'http://localhost/viewtopic.php?t=1&start=0',
 			$elements['url']
 		);
 		$this->assertSame(
-			'http://localhost/viewtopic.php?t=1',
+			'http://localhost/viewtopic.php?t=1&start=0',
 			$elements['mainEntityOfPage']
 		);
+		$this->assertStringNotContainsString('&amp;', $elements['url']);
 		$this->assertTrue(
 			empty(preg_match(
-				'#(?:\?|&amp;)sid=' . preg_quote($this->sid) . '#',
+				'#(?:\?|&)sid=' . preg_quote($this->sid) . '#',
 				$elements['url']
 			))
 		);

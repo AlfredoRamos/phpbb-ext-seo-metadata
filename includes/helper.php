@@ -179,8 +179,8 @@ class helper
 				'json_ld' => [
 					'@context' => 'https://schema.org',
 					'@type' => 'DiscussionForumPosting',
-					'url' => $default['url'],
-					'mainEntityOfPage' => $default['url'],
+					'url' => html_entity_decode($default['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+					'mainEntityOfPage' => html_entity_decode($default['url'], ENT_QUOTES | ENT_HTML5, 'UTF-8'),
 					'headline' => '',
 					'description' => $default['description'],
 					'text' => $default['description'],
