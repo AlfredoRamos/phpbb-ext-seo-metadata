@@ -101,11 +101,11 @@ class listener implements EventSubscriberInterface
 		$data['published_time'] = (int) $event['topic_data']['topic_time'];
 		$data['section'] = $event['topic_data']['forum_name'];
 		$data['description'] = '';
-		$first_post_text = '';
+		$data['text'] = '';
 
 		if (!empty($event['rowset'][$first_post_id]['post_text']))
 		{
-			$first_post_text = $event['rowset'][$first_post_id]['post_text'];
+			$data['text'] = $event['rowset'][$first_post_id]['post_text'];
 		}
 
 		// Extract description
@@ -117,20 +117,18 @@ class listener implements EventSubscriberInterface
 		else if ((int) $event['start'] > 0)
 		{
 			$data['description'] = $this->helper->extract_description($first_post_id);
-			$first_post_text = $data['description'];
+			$data['text'] = $data['description'];
 			$data['author'] = $this->helper->extract_author(null, null, $first_post_id);
 		}
-		else if (!empty($first_post_text))
+		else if (!empty($data['text']))
 		{
-			$data['description'] = $first_post_text;
+			$data['description'] = $data['text'];
 		}
 
-		if (empty($first_post_text))
+		if (empty($data['text']))
 		{
-			$first_post_text = $this->helper->extract_description($first_post_id);
+			$data['text'] = $this->helper->extract_description($first_post_id);
 		}
-
-		$data['text'] = $first_post_text;
 
 		// Extract image
 		$data['image'] = $this->helper->extract_image($data['description'], $post_id, $event['topic_data']['forum_id']);
