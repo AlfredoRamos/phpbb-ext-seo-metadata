@@ -101,6 +101,12 @@ class listener implements EventSubscriberInterface
 		$data['published_time'] = (int) $event['topic_data']['topic_time'];
 		$data['section'] = $event['topic_data']['forum_name'];
 		$data['description'] = '';
+		$data['text'] = '';
+
+		if (!empty($event['rowset'][$first_post_id]['post_text']))
+		{
+			$data['text'] = $event['rowset'][$first_post_id]['post_text'];
+		}
 
 		// Extract description
 		if ($this->helper->check_replies() && $this->helper->is_reply($event['post_list'], $first_post_id, $post_id))
@@ -111,11 +117,17 @@ class listener implements EventSubscriberInterface
 		else if ((int) $event['start'] > 0)
 		{
 			$data['description'] = $this->helper->extract_description($first_post_id);
+			$data['text'] = $data['description'];
 			$data['author'] = $this->helper->extract_author(null, null, $first_post_id);
 		}
-		else if (!empty($event['rowset'][$first_post_id]['post_text']))
+		else if (!empty($data['text']))
 		{
-			$data['description'] = $event['rowset'][$first_post_id]['post_text'];
+			$data['description'] = $data['text'];
+		}
+
+		if (empty($data['text']))
+		{
+			$data['text'] = $this->helper->extract_description($first_post_id);
 		}
 
 		// Extract image
@@ -133,7 +145,10 @@ class listener implements EventSubscriberInterface
 	 */
 	public function post_row($event)
 	{
-		if (empty($event['row']['post_id']) || empty($event['row']['post_text']))
+		$post_id = (int) $event['row']['post_id'];
+		$first_post_id = (int) ($event['topic_data']['topic_first_post_id'] ?? 0);
+
+		if (empty($post_id) || empty($event['row']['post_text']) || (!empty($first_post_id) && $post_id === $first_post_id))
 		{
 			return;
 		}
