@@ -261,6 +261,35 @@ class seometadata_test extends \phpbb_functional_test_case
 		$this->assertArrayNotHasKey('comment', $elements);
 	}
 
+	public function test_json_ld_escapes_script_closers()
+	{
+		$this->login();
+
+		$title = 'Topic </script><script>alert(1)</script>';
+		$post = $this->create_topic(
+			2,
+			$title,
+			'Testing script-safe JSON-LD output.'
+		);
+
+		$crawler = self::request('GET', vsprintf(
+			'viewtopic.php?t=%d&sid=%s',
+			[
+				$post['topic_id'],
+				$this->sid
+			]
+		));
+		$script = $crawler->filter('script[type="application/ld+json"]');
+		$data = json_decode($script->text(), true);
+
+		$this->assertSame(1, $script->count());
+		$this->assertSame(
+			htmlspecialchars($title, ENT_COMPAT, 'UTF-8'),
+			$data['headline']
+		);
+		$this->assertStringNotContainsString('</script><script>alert(1)</script>', $script->text());
+	}
+
 	public function test_extracted_image_first_found_local()
 	{
 		$this->login();
@@ -473,6 +502,14 @@ class seometadata_test extends \phpbb_functional_test_case
 		$this->assertSame(
 			'https://placehold.co/600x300/08c/fff.jpg?text=placeholder',
 			$elements['open_graph']->attr('content')
+		);
+		$this->assertSame(
+			'600',
+			$crawler->filter('meta[property="og:image:width"]')->attr('content')
+		);
+		$this->assertSame(
+			'300',
+			$crawler->filter('meta[property="og:image:height"]')->attr('content')
 		);
 
 		$this->assertFalse(empty($elements['twitter_cards']->attr('content')));

@@ -35,6 +35,9 @@
 		"phing/phing": "^2.16.0",
 		"pear/archive_tar": "^1.4.11"
 	},
+	"suggest": {
+		"ext-curl": "Required to safely inspect remote image dimensions."
+	},
 	"extra": {
 		"display-name": "SEO Metadata",
 		"soft-require": {
