@@ -462,7 +462,10 @@ class helper
 				$this->template->assign_block_vars(
 					sprintf('SEO_METADATA.%s', $type),
 					[
-						'CONTENT' => json_encode($data[$key], JSON_UNESCAPED_SLASHES)
+						'CONTENT' => json_encode(
+							$data[$key],
+							JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+						)
 					]
 				);
 				continue;
@@ -917,7 +920,10 @@ class helper
 				}
 
 				// Server and image host do not match
-				if (!preg_match('#\.?' . preg_quote($server_name) . '$#', $components['host']))
+				$image_host = strtolower(rtrim($components['host'], '.'));
+				$server_host = strtolower(rtrim($server_name, '.'));
+
+				if ($image_host !== $server_host && !str_ends_with($image_host, '.' . $server_host))
 				{
 					continue;
 				}
@@ -1099,8 +1105,15 @@ class helper
 			return false;
 		}
 
+		$local_path = $this->resolve_local_path($url);
+
+		if (empty($local_path))
+		{
+			return $this->get_remote_image_info($url);
+		}
+
 		// Try to get image information
-		$info = $this->imagesize->getImageSize($url);
+		$info = $this->imagesize->getImageSize($local_path);
 
 		if (!empty($info))
 		{
@@ -1115,6 +1128,9 @@ class helper
 				], $info);
 			}
 
+			// Always expose the public URL, never the server filesystem path
+			$info['url'] = $url;
+
 			// Return MIME type as string
 			if (is_int($info['type']))
 			{
@@ -1123,6 +1139,423 @@ class helper
 		}
 
 		return $info;
+	}
+
+	/**
+	 * Fetch remote image data only from a public HTTP(S) endpoint.
+	 *
+	 * @param string $url
+	 *
+	 * @return bool|array
+	 */
+	protected function get_remote_image_info(string $url = ''): bool|array
+	{
+		if (!extension_loaded('curl') || !function_exists('getimagesizefromstring'))
+		{
+			return false;
+		}
+
+		$request_url = html_entity_decode(trim($url), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		$request_url = html_entity_decode($request_url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		$components = parse_url($request_url);
+
+		if (empty($components['scheme']) || empty($components['host']) ||
+			isset($components['user']) || isset($components['pass']))
+		{
+			return false;
+		}
+
+		$scheme = strtolower($components['scheme']);
+		$host = strtolower(rtrim($components['host'], '.'));
+		if (str_starts_with($host, '[') && str_ends_with($host, ']'))
+		{
+			$host = substr($host, 1, -1);
+		}
+
+		$port = $components['port'] ?? ($scheme === 'https' ? 443 : 80);
+
+		if (!in_array($scheme, ['http', 'https'], true) ||
+			($scheme === 'http' && $port !== 80) ||
+			($scheme === 'https' && $port !== 443) ||
+			(!filter_var($host, FILTER_VALIDATE_IP) &&
+				!filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)))
+		{
+			return false;
+		}
+
+		$board = parse_url(generate_board_url());
+		$board_host = strtolower(rtrim($board['host'] ?? '', '.'));
+		if (str_starts_with($board_host, '[') && str_ends_with($board_host, ']'))
+		{
+			$board_host = substr($board_host, 1, -1);
+		}
+
+		if (!empty($board_host) && $host === $board_host)
+		{
+			return false;
+		}
+
+		if (filter_var($host, FILTER_VALIDATE_IP))
+		{
+			$addresses = [$host];
+		}
+		else
+		{
+			$records = dns_get_record($host, DNS_A | DNS_AAAA);
+			$addresses = [];
+
+			if (empty($records))
+			{
+				return false;
+			}
+
+			foreach ($records as $record)
+			{
+				if (!empty($record['ip']))
+				{
+					$addresses[] = $record['ip'];
+				}
+				else if (!empty($record['ipv6']))
+				{
+					$addresses[] = $record['ipv6'];
+				}
+			}
+		}
+
+		if (empty($addresses))
+		{
+			return false;
+		}
+
+		foreach ($addresses as $address)
+		{
+			if (!$this->is_public_image_address($address))
+			{
+				return false;
+			}
+		}
+
+		$address = reset($addresses);
+		$path = $components['path'] ?? '/';
+		$path .= isset($components['query']) ? '?' . $components['query'] : '';
+		$host_header = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? '[' . $host . ']' : $host;
+		$request_url = sprintf('%s://%s%s', $scheme, $host_header, $path);
+		$body = '';
+		$max_size = 1024 * 1024;
+		$curl = curl_init($request_url);
+
+		if ($curl === false)
+		{
+			return false;
+		}
+
+		$options = [
+			CURLOPT_CONNECTTIMEOUT => 3,
+			CURLOPT_TIMEOUT => 5,
+			CURLOPT_FOLLOWLOCATION => false,
+			CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+			CURLOPT_SSL_VERIFYPEER => true,
+			CURLOPT_SSL_VERIFYHOST => 2,
+			CURLOPT_MAXFILESIZE => $max_size,
+			CURLOPT_NOSIGNAL => true,
+			CURLOPT_PROXY => '',
+			CURLOPT_HTTPHEADER => ['Accept: image/jpeg,image/png,image/gif'],
+			CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$body, $max_size): int
+			{
+				if (strlen($body) + strlen($chunk) > $max_size)
+				{
+					return 0;
+				}
+
+				$body .= $chunk;
+				return strlen($chunk);
+			}
+		];
+
+		if (!filter_var($host, FILTER_VALIDATE_IP))
+		{
+			$resolve_address = filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)
+				? '[' . $address . ']'
+				: $address;
+			// Pin the connection to the validated DNS answer to prevent rebinding.
+			$options[CURLOPT_RESOLVE] = [$host . ':' . $port . ':' . $resolve_address];
+		}
+
+		if (!curl_setopt_array($curl, $options))
+		{
+			curl_close($curl);
+			return false;
+		}
+
+		$result = curl_exec($curl);
+		$status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+		curl_close($curl);
+
+		if ($result === false || $status !== 200 || empty($body))
+		{
+			return false;
+		}
+
+		$image = getimagesizefromstring($body);
+
+		if (empty($image) || empty($image['mime']) || empty($image[0]) || empty($image[1]))
+		{
+			return false;
+		}
+
+		return [
+			'url' => $url,
+			'type' => $image['mime'],
+			'width' => (int) $image[0],
+			'height' => (int) $image[1]
+		];
+	}
+
+	/**
+	 * Check that an IP address is globally routable.
+	 *
+	 * @param string $address
+	 *
+	 * @return bool
+	 */
+	protected function is_public_image_address(string $address = ''): bool
+	{
+		if (!filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE))
+		{
+			return false;
+		}
+
+		if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4))
+		{
+			$blocked_ranges = [
+				'0.0.0.0/8',
+				'100.64.0.0/10',
+				'192.0.0.0/24',
+				'192.0.2.0/24',
+				'192.88.99.0/24',
+				'198.18.0.0/15',
+				'198.51.100.0/24',
+				'203.0.113.0/24',
+				'224.0.0.0/4',
+				'240.0.0.0/4'
+			];
+		}
+		else
+		{
+			if (!$this->is_ip_in_range($address, '2000::/3'))
+			{
+				return false;
+			}
+
+			$blocked_ranges = [
+				'2001::/23',
+				'2001:db8::/32',
+				'2002::/16',
+				'3fff::/20'
+			];
+		}
+
+		foreach ($blocked_ranges as $range)
+		{
+			if ($this->is_ip_in_range($address, $range))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Check whether an IP address belongs to a CIDR range.
+	 *
+	 * @param string $address
+	 * @param string $range
+	 *
+	 * @return bool
+	 */
+	private function is_ip_in_range(string $address, string $range): bool
+	{
+		[$network, $prefix] = explode('/', $range, 2);
+		$ip_binary = inet_pton($address);
+		$network_binary = inet_pton($network);
+
+		if ($ip_binary === false || $network_binary === false ||
+			strlen($ip_binary) !== strlen($network_binary))
+		{
+			return false;
+		}
+
+		$prefix = (int) $prefix;
+		$whole_bytes = intdiv($prefix, 8);
+		$remaining_bits = $prefix % 8;
+
+		if (substr($ip_binary, 0, $whole_bytes) !== substr($network_binary, 0, $whole_bytes))
+		{
+			return false;
+		}
+
+		if ($remaining_bits === 0)
+		{
+			return true;
+		}
+
+		$mask = (0xFF << (8 - $remaining_bits)) & 0xFF;
+
+		return (ord($ip_binary[$whole_bytes]) & $mask) === (ord($network_binary[$whole_bytes]) & $mask);
+	}
+
+	/**
+	 * Resolve a public local URL to a readable file on disk.
+	 *
+	 * @param string $url
+	 *
+	 * @return string|null
+	 */
+	protected function resolve_local_path(string $url = ''):?string
+	{
+		$url = html_entity_decode(trim($url), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		$url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+		if (empty($url))
+		{
+			return null;
+		}
+
+		$target = parse_url($url);
+		$board = parse_url(generate_board_url());
+
+		if (empty($target) || empty($board))
+		{
+			return null;
+		}
+
+		if (!empty($target['host']))
+		{
+			if (empty($board['host']) ||
+				strcasecmp($target['host'], $board['host']) !== 0)
+			{
+				return null;
+			}
+		}
+
+		$target_path = isset($target['path']) ? rawurldecode($target['path']) : '';
+		$board_path = isset($board['path']) ? rawurldecode(rtrim($board['path'], '/')) : '';
+
+		if (!empty($board_path) && $board_path !== '/')
+		{
+			if (empty($target['host']) &&
+				$target_path !== $board_path &&
+				!str_starts_with($target_path, $board_path . '/'))
+			{
+				$relative_path = $target_path;
+			}
+			else if ($target_path !== $board_path && !str_starts_with($target_path, $board_path . '/'))
+			{
+				return null;
+			}
+			else
+			{
+				$relative_path = substr($target_path, strlen($board_path));
+			}
+		}
+		else
+		{
+			$relative_path = $target_path;
+		}
+
+		$relative_path = ltrim($relative_path, '/');
+
+		if (empty($relative_path) || str_contains($relative_path, "\0") || str_contains($relative_path, '\\'))
+		{
+			return null;
+		}
+
+		if (preg_match('#^download/file\.[^/]+$#', $relative_path))
+		{
+			parse_str($target['query'] ?? '', $query);
+
+			if (!empty($query['id']))
+			{
+				return $this->resolve_attachment_path((int) $query['id']);
+			}
+
+			return null;
+		}
+
+		$root_path = $this->filesystem->realpath($this->root_path);
+		if (empty($root_path))
+		{
+			return null;
+		}
+
+		$file_path = $this->filesystem->realpath(
+			$this->filesystem->clean_path($root_path . '/' . $relative_path)
+		);
+
+		if (empty($root_path) || empty($file_path) ||
+			!str_starts_with(rtrim($file_path, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR, rtrim($root_path, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) ||
+			!$this->filesystem->is_readable($file_path))
+		{
+			return null;
+		}
+
+		return $file_path;
+	}
+
+	/**
+	 * Resolve a phpBB attachment ID to its physical file.
+	 *
+	 * @param int $attach_id
+	 *
+	 * @return string|null
+	 */
+	protected function resolve_attachment_path(int $attach_id = 0):?string
+	{
+		if ($attach_id < 1)
+		{
+			return null;
+		}
+
+		$sql = 'SELECT physical_filename
+			FROM ' . $this->tables['attachments'] . '
+			WHERE attach_id = ' . $attach_id;
+		$result = $this->db->sql_query($sql, (24 * 60 * 60));
+		$attachment = $this->db->sql_fetchrow($result);
+		$this->db->sql_freeresult($result);
+
+		if (empty($attachment['physical_filename']))
+		{
+			return null;
+		}
+
+		$physical_filename = str_replace('\\', '/', trim($attachment['physical_filename']));
+
+		if (empty($physical_filename) || str_contains($physical_filename, "\0") ||
+			str_starts_with($physical_filename, '/') || preg_match('#^[A-Za-z]:/#', $physical_filename))
+		{
+			return null;
+		}
+
+		$root_path = $this->filesystem->realpath($this->root_path);
+		if (empty($root_path))
+		{
+			return null;
+		}
+
+		$files_path = $this->filesystem->realpath($root_path . '/files');
+		$file_path = $this->filesystem->realpath(
+			$this->filesystem->clean_path($root_path . '/files/' . $physical_filename)
+		);
+
+		if (empty($files_path) || empty($file_path) ||
+			!str_starts_with(rtrim($file_path, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR, rtrim($files_path, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) ||
+			!$this->filesystem->is_readable($file_path))
+		{
+			return null;
+		}
+
+		return $file_path;
 	}
 
 	/**
